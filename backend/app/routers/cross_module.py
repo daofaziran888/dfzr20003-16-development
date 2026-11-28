@@ -26,6 +26,23 @@ class SetRefPayload(BaseModel):
         extra = "allow"
 
 
+class ReassignPayload(BaseModel):
+    authorization_id: int
+    new_substitute: str
+    reason: str = "培训管理员改派"
+
+
+class CorrectInstructorPayload(BaseModel):
+    session_id: int
+    corrected_instructor: str
+    note: str = ""
+
+
+class BindCredentialPayload(BaseModel):
+    training_plan_id: int
+    authorization_id: int
+
+
 # ── 批量引导 ──
 
 @router.post("/bootstrap")
@@ -166,6 +183,74 @@ def set_emer_rescue_category(emer_rescue_id: int, craft_category_id: int) -> dic
     if not result["ok"]:
         raise HTTPException(status_code=400, detail=result["message"])
     return result
+
+
+# ── 课程代授流水线 ──
+
+def _raise_if_failed(result: dict[str, Any]) -> dict[str, Any]:
+    if not result["ok"]:
+        raise HTTPException(status_code=400, detail=result["message"])
+    return result
+
+
+@router.post("/substitute/credential/issue")
+def issue_substitute_credential(authorization_id: int) -> dict[str, Any]:
+    """凭代授权限登记签发课程代授凭证，发出代课通知与签到许可。"""
+    return _raise_if_failed(pipeline.issue_substitute_credential(authorization_id))
+
+
+@router.post("/substitute/request/submit")
+def submit_substitute_request(authorization_id: int) -> dict[str, Any]:
+    """代课人提交接课请求（待确认，不改变签到权限）。"""
+    return _raise_if_failed(pipeline.submit_substitute_request(authorization_id))
+
+
+@router.post("/substitute/request/confirm")
+def confirm_substitute_request(authorization_id: int) -> dict[str, Any]:
+    """确认接课请求；无可用签到权限者确认会被驳回。"""
+    return _raise_if_failed(pipeline.confirm_substitute_request(authorization_id))
+
+
+@router.post("/substitute/reassign")
+def reassign_substitute(payload: ReassignPayload) -> dict[str, Any]:
+    """培训管理员改派代课人：停用原凭证并为新代课人签发新凭证。"""
+    return _raise_if_failed(
+        pipeline.reassign_substitute(payload.authorization_id, payload.new_substitute, payload.reason)
+    )
+
+
+@router.post("/substitute/session/correct-instructor")
+def correct_session_instructor(payload: CorrectInstructorPayload) -> dict[str, Any]:
+    """登记授课人更正；已签到场次的实际授课者冻结，更正不生效。"""
+    return _raise_if_failed(
+        pipeline.correct_session_instructor(payload.session_id, payload.corrected_instructor, payload.note)
+    )
+
+
+@router.post("/substitute/session/signin")
+def signin_substitute_session(authorization_id: int) -> dict[str, Any]:
+    """代课人凭有效凭证完成签到，并冻结场次实际授课者。"""
+    return _raise_if_failed(pipeline.signin_substitute_session(authorization_id))
+
+
+@router.post("/substitute/credential/bind-plan")
+def bind_substitute_credential(payload: BindCredentialPayload) -> dict[str, Any]:
+    """培训方案绑定课程代授凭证。"""
+    return _raise_if_failed(
+        pipeline.bind_substitute_credential(payload.training_plan_id, payload.authorization_id)
+    )
+
+
+@router.get("/substitute/signin-permission")
+def check_signin_permission(craft_category: str, session_name: str, time_slot: str) -> dict[str, Any]:
+    """核对某实操场次当前谁拥有可用的签到权限。"""
+    return pipeline.check_signin_permission(craft_category, session_name, time_slot)
+
+
+@router.get("/substitute/previous-period-teaching")
+def previous_period_teaching(artisan_name: str) -> dict[str, Any]:
+    """回查代课人上一期的实际授课记录与委托归属（授权人）。"""
+    return pipeline.previous_period_teaching(artisan_name)
 
 
 # ── 跨模块读操作 ──

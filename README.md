@@ -58,6 +58,9 @@ npm run dev
 | 工具器械 | `tooling` | 工具 | 工具名称、制作材质、维护周期 |
 | 传习所管理 | `workshop` | 传习所 | 场所名称、所在地区、容纳人数 |
 | 培训方案 | `training_plan` | 培训计划 | 课程名称、授课师傅、培训周期 |
+| 教学资格 | `teaching_qualification` | 教学资格 | 资格编号、持有人、技艺门类、资格类型 |
+| 代授权限登记 | `substitute_authorization` | 代授权限/课程代授凭证 | 授权编号、授权人、代课人、技艺门类、班次名称、授课时段 |
+| 代课授课记录 | `substitute_teaching_session` | 实操场次 | 记录编号、实际授课者、授权人、期次、签到状态 |
 | 作品创作 | `creation_work` | 作品 | 作品名称、所用技艺、创作周期 |
 | 作品认证 | `authentication` | 认证 | 认证类型、评审专家、认证日期 |
 | 展览策划 | `exhibition` | 展览活动 | 展览主题、展出地点、展期起止 |
@@ -68,6 +71,37 @@ npm run dev
 | 知识产权 | `ip_right` | 权属登记 | 权利类型、权利人、登记日期 |
 | 传承评估 | `evaluation` | 评估报告 | 评估对象、评估周期、评分结果 |
 | 濒危抢救 | `emer_rescue` | 抢救项目 | 濒危等级、抢救方案、实施团队 |
+
+## 课程代授流水线
+
+传承人档案只有技艺方向和传承谱系，代授约定通过「代授权限登记」入口登记，
+培训方案再凭课程代授凭证决定谁可以代传承人开课。涉及三个模块：
+
+- `teaching_qualification`：代课人在某技艺门类的教学资格（签发凭证前必须已认定）。
+- `substitute_authorization`：代授权限登记与课程代授凭证，约定授权人、代课人、
+  技艺门类、班次、时段；凭证只对约定范围有效。
+- `substitute_teaching_session`：实操场次记录，实际授课者与授权人（委托归属）分开保留。
+
+跨模块接口挂在 `/api/cross/substitute/*`：
+
+| 接口 | 作用 |
+| --- | --- |
+| `POST /substitute/credential/issue` | 签发课程代授凭证，发出代课通知与签到许可 |
+| `POST /substitute/request/submit` | 代课人提交接课请求（待确认，不发签到权限） |
+| `POST /substitute/request/confirm` | 确认接课；无可用签到权限者驳回 |
+| `POST /substitute/reassign` | 培训管理员改派：停用原凭证并为新代课人签发新凭证 |
+| `POST /substitute/session/correct-instructor` | 授课人更正；已签到场次冻结、更正不生效 |
+| `POST /substitute/session/signin` | 凭有效凭证签到，签到后冻结实际授课者 |
+| `GET  /substitute/signin-permission` | 核对某场次当前谁持有可用签到权限 |
+| `GET  /substitute/previous-period-teaching` | 回查上一期实际授课人与委托归属 |
+| `POST /substitute/credential/bind-plan` | 培训方案绑定代授凭证 |
+
+领域不变量（见 `backend/tests/test_substitute.py`）：
+
+1. 凭证只对约定的技艺、班次和时段有效，跨时段查不到签到权限；
+2. 同一实操场次同一时段最多一张「有效 + 开放签到权限」的凭证；
+3. 已签到的代课活动冻结实际授课者，事后改派或更正都不能覆盖，驳回仍留痕；
+4. 改派要求新代课人在本门类持有有效教学资格，原凭证停用、委托归属保留可回查。
 
 ## 约定
 

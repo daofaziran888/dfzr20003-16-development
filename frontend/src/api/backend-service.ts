@@ -59,3 +59,62 @@ export async function loadOverview(): Promise<OverviewResult> {
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
 }
+
+// ── 课程代授流水线 ──
+
+async function postCross(path: string, body?: Record<string, unknown>): Promise<ActionResult> {
+  const response = await request(path, {
+    method: 'POST',
+    body: JSON.stringify(body ?? {}),
+  })
+  return await response.json()
+}
+
+export function issueSubstituteCredential(authorizationId: number): Promise<ActionResult> {
+  return postCross(`/api/cross/substitute/credential/issue?authorization_id=${authorizationId}`)
+}
+
+export function submitSubstituteRequest(authorizationId: number): Promise<ActionResult> {
+  return postCross(`/api/cross/substitute/request/submit?authorization_id=${authorizationId}`)
+}
+
+export function confirmSubstituteRequest(authorizationId: number): Promise<ActionResult> {
+  return postCross(`/api/cross/substitute/request/confirm?authorization_id=${authorizationId}`)
+}
+
+export function reassignSubstitute(
+  authorizationId: number,
+  newSubstitute: string,
+  reason: string,
+): Promise<ActionResult> {
+  return postCross('/api/cross/substitute/reassign', {
+    authorization_id: authorizationId,
+    new_substitute: newSubstitute,
+    reason,
+  })
+}
+
+export function signinSubstituteSession(authorizationId: number): Promise<ActionResult> {
+  return postCross(`/api/cross/substitute/session/signin?authorization_id=${authorizationId}`)
+}
+
+export async function checkSigninPermission(
+  craftCategory: string,
+  sessionName: string,
+  timeSlot: string,
+): Promise<{
+  ok: boolean
+  has_permission: boolean
+  message: string
+  holder: { 代课人: string; 授权人: string; 凭证编号: string } | null
+  candidates: Array<Record<string, unknown>>
+}> {
+  const params = new URLSearchParams({
+    craft_category: craftCategory,
+    session_name: sessionName,
+    time_slot: timeSlot,
+  })
+  const response = await request(`/api/cross/substitute/signin-permission?${params.toString()}`)
+  if (!response.ok) throw new Error('签到权限核对失败')
+  return await response.json()
+}

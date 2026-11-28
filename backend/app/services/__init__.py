@@ -10,6 +10,9 @@ from app.services.raw_material import RawMaterialService
 from app.services.tooling import ToolingService
 from app.services.workshop import WorkshopService
 from app.services.training_plan import TrainingPlanService
+from app.services.teaching_qualification import TeachingQualificationService
+from app.services.substitute_authorization import SubstituteAuthorizationService
+from app.services.substitute_teaching_session import SubstituteTeachingSessionService
 from app.services.creation_work import CreationWorkService
 from app.services.authentication import AuthenticationService
 from app.services.exhibition import ExhibitionService
@@ -30,6 +33,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "tooling": ToolingService(),
     "workshop": WorkshopService(),
     "training_plan": TrainingPlanService(),
+    "teaching_qualification": TeachingQualificationService(),
+    "substitute_authorization": SubstituteAuthorizationService(),
+    "substitute_teaching_session": SubstituteTeachingSessionService(),
     "creation_work": CreationWorkService(),
     "authentication": AuthenticationService(),
     "exhibition": ExhibitionService(),

@@ -53,6 +53,26 @@
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
+            <template v-if="isSubstituteModule">
+              <button class="link" type="button" :data-testid="`action-${row.id}-签发凭证`" @click="runDomainAction('issue', row)">
+                签发凭证
+              </button>
+              <button class="link" type="button" :data-testid="`action-${row.id}-提交接课`" @click="runDomainAction('submit', row)">
+                提交接课
+              </button>
+              <button class="link" type="button" :data-testid="`action-${row.id}-确认接课`" @click="runDomainAction('confirm', row)">
+                确认接课
+              </button>
+              <button class="link" type="button" :data-testid="`action-${row.id}-签到`" @click="runDomainAction('signin', row)">
+                签到
+              </button>
+              <button class="link danger" type="button" :data-testid="`action-${row.id}-改派`" @click="openReassign(row)">
+                改派
+              </button>
+              <span v-if="row.凭证编号" class="credential-tag" :data-active="String(row.凭证状态 === '有效')">
+                {{ row.凭证编号 }}·{{ row.凭证状态 }}
+              </span>
+            </template>
             <button
               v-for="action in meta.actions"
               :key="action"
@@ -89,6 +109,71 @@
       </form>
     </div>
 
+    <!-- 代授改派弹窗 -->
+    <div v-if="isSubstituteModule && showReassign" class="modal-backdrop" data-testid="reassign-modal">
+      <form class="modal" @submit.prevent="submitReassign">
+        <h3>培训管理员改派</h3>
+        <p class="page-desc">原凭证将停用并收回签到权限；已签到场次会被系统拒绝。</p>
+        <label class="create-field">
+          <span>新代课人</span>
+          <input v-model="reassignForm.newSubstitute" data-testid="reassign-person" required placeholder="如：丙" />
+        </label>
+        <label class="create-field">
+          <span>改派原因</span>
+          <input v-model="reassignForm.reason" data-testid="reassign-reason" placeholder="如：乙临时调课" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showReassign = false">取消</button>
+          <button class="btn primary" data-testid="submit-reassign" type="submit" :disabled="creating">
+            {{ creating ? '提交中…' : '确认改派' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- 签到权限核对面板 -->
+    <aside v-if="isSubstituteModule" class="heritage-panel" data-testid="signin-panel">
+      <div class="panel-head">
+        <h3>签到权限核对</h3>
+        <button class="link" type="button" @click="loadSigninPermission">刷新核对</button>
+      </div>
+      <form class="filter-bar" @submit.prevent="loadSigninPermission">
+        <label class="filter-item">
+          <span>技艺门类</span>
+          <input v-model="permissionQuery.craftCategory" data-testid="perm-craft" />
+        </label>
+        <label class="filter-item">
+          <span>班次</span>
+          <input v-model="permissionQuery.sessionName" data-testid="perm-session" />
+        </label>
+        <label class="filter-item">
+          <span>时段</span>
+          <input v-model="permissionQuery.timeSlot" data-testid="perm-slot" />
+        </label>
+        <button class="btn" data-testid="perm-query" type="submit">核对</button>
+      </form>
+      <div v-if="permissionResult" class="chain-display">
+        <p :class="permissionResult.has_permission ? 'cross-ref-info' : 'error-text'">
+          {{ permissionResult.message }}
+        </p>
+        <table v-if="permissionResult.candidates.length" class="data-table">
+          <thead>
+            <tr><th>代课人</th><th>授权人</th><th>凭证编号</th><th>凭证状态</th><th>签到权限</th><th>接课状态</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, idx) in permissionResult.candidates" :key="idx">
+              <td>{{ item.代课人 }}</td>
+              <td>{{ item.授权人 }}</td>
+              <td>{{ item.凭证编号 ?? '—' }}</td>
+              <td>{{ item.凭证状态 }}</td>
+              <td>{{ item.签到权限 ? '已开放' : '未开放' }}</td>
+              <td>{{ item.接课状态 ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </aside>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -124,14 +209,20 @@
 import { computed, onMounted, ref } from 'vue'
 
 import {
+  checkSigninPermission,
+  confirmSubstituteRequest,
   createEntry,
   downloadEntries,
+  issueSubstituteCredential,
   listEntries,
   moduleMeta,
+  reassignSubstitute,
   runAction as applyAction,
+  signinSubstituteSession,
+  submitSubstituteRequest,
 } from '@/api/backend-service'
 import { fetchJson } from '@/api/client'
-import type { EntryRow } from '@/data/types'
+import type { ActionResult, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -143,6 +234,23 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+// 课程代授领域操作
+const isSubstituteModule = computed(() => meta.key === 'substitute_authorization')
+const showReassign = ref(false)
+const reassignTarget = ref<EntryRow | null>(null)
+const reassignForm = ref({ newSubstitute: '', reason: '' })
+const permissionQuery = ref({
+  craftCategory: '漆艺',
+  sessionName: '周末漆艺班',
+  timeSlot: '周六09:00-12:00',
+})
+const permissionResult = ref<{
+  has_permission: boolean
+  message: string
+  holder: { 代课人: string; 授权人: string; 凭证编号: string } | null
+  candidates: Array<Record<string, unknown>>
+} | null>(null)
 
 // 跨模块显示
 const crossRefInfo = ref('')
@@ -216,6 +324,68 @@ async function runAction(action: string, row: EntryRow) {
   }
 }
 
+// ── 课程代授领域动作 ──
+
+async function runDomainAction(kind: 'issue' | 'submit' | 'confirm' | 'signin', row: EntryRow) {
+  errorMessage.value = ''
+  const id = Number(row.id)
+  const calls: Record<typeof kind, (entryId: number) => Promise<ActionResult>> = {
+    issue: issueSubstituteCredential,
+    submit: submitSubstituteRequest,
+    confirm: confirmSubstituteRequest,
+    signin: signinSubstituteSession,
+  }
+  try {
+    const result = await calls[kind](id)
+    if (!result.ok) throw new Error(result.message)
+    await reload()
+    await loadSigninPermission()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '代授操作失败'
+  }
+}
+
+function openReassign(row: EntryRow) {
+  reassignTarget.value = row
+  reassignForm.value = { newSubstitute: '', reason: '' }
+  errorMessage.value = ''
+  showReassign.value = true
+}
+
+async function submitReassign() {
+  if (!reassignTarget.value) return
+  creating.value = true
+  errorMessage.value = ''
+  try {
+    const result = await reassignSubstitute(
+      Number(reassignTarget.value.id),
+      reassignForm.value.newSubstitute.trim(),
+      reassignForm.value.reason.trim() || '培训管理员改派',
+    )
+    if (!result.ok) throw new Error(result.message)
+    showReassign.value = false
+    await reload()
+    await loadSigninPermission()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '改派失败'
+  } finally {
+    creating.value = false
+  }
+}
+
+async function loadSigninPermission() {
+  if (!isSubstituteModule.value) return
+  try {
+    permissionResult.value = await checkSigninPermission(
+      permissionQuery.value.craftCategory.trim(),
+      permissionQuery.value.sessionName.trim(),
+      permissionQuery.value.timeSlot.trim(),
+    )
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '签到权限核对失败'
+  }
+}
+
 async function loadHeritageChain() {
   showHeritagePanel.value = !showHeritagePanel.value
   if (!showHeritagePanel.value) return
@@ -271,5 +441,8 @@ async function loadCrossRefInfo() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  if (isSubstituteModule.value) void loadSigninPermission()
+})
 </script>
